@@ -2,12 +2,13 @@
 
 A self-hostable, single-binary rate limiting service for indie developers and small teams.
 
+[![CI](https://github.com/WilliamN06/rate-limiter/actions/workflows/ci.yml/badge.svg)](https://github.com/WilliamN06/rate-limiter/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 ##  Features
 
 -  **Single binary** — No dependencies, just download and run
-- **Embedded storage** — SQLite with in-memory caching
+- **Pluggable storage** — In-memory or SQLite (persistent) backends
 - **Multiple algorithms** — Fixed window, sliding window, token bucket
 -  **Simple config** — YAML configuration with environment variable overrides
 -  **Observability** — Prometheus metrics and structured logging
