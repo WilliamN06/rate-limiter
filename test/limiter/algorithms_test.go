@@ -238,6 +238,37 @@ func TestEngine_Concurrency(t *testing.T) {
 		assert.LessOrEqual(t, allowedCount, limit)
 		assert.Greater(t, allowedCount, 0)
 	})
+
+	// A long window keeps token refill negligible, so exactly `limit`
+	// requests should get through no matter how they interleave.
+	for _, algo := range []limiter.Algorithm{limiter.SlidingWindow, limiter.TokenBucket} {
+		algo := algo
+		t.Run("concurrent requests with "+string(algo), func(t *testing.T) {
+			engine := newTestEngine(t)
+
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			allowedCount := 0
+
+			for i := 0; i < 150; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					result, err := engine.CheckWithAlgorithm(ctx, key+":"+string(algo), limit, time.Hour, algo)
+					require.NoError(t, err)
+
+					mu.Lock()
+					if result.Allowed {
+						allowedCount++
+					}
+					mu.Unlock()
+				}()
+			}
+
+			wg.Wait()
+			assert.Equal(t, limit, allowedCount)
+		})
+	}
 }
 
 func TestEngine_EdgeCases(t *testing.T) {

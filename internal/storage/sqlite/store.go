@@ -141,37 +141,20 @@ func (s *SQLiteStore) flushLoop() {
 	}
 }
 
-// Increment implements CounterStore.Increment
+// Increment implements CounterStore.Increment.
+// The insert-or-update runs as a single statement so concurrent callers
+// cannot read the same value and overwrite each other.
 func (s *SQLiteStore) Increment(ctx context.Context, key string, delta int64) (int64, error) {
-	// We'll implement this with SQLite directly
-	var current int64
-	err := s.db.QueryRowContext(ctx, 
-		"SELECT value FROM counters WHERE key = ?", key).
-		Scan(&current)
-	
-	if err == sql.ErrNoRows {
-		// Insert new counter
-		_, err = s.db.ExecContext(ctx,
-			"INSERT INTO counters (key, value, updated_at) VALUES (?, ?, ?)",
-			key, delta, time.Now().Unix())
-		if err != nil {
-			return 0, err
-		}
-		return delta, nil
-	}
+	var value int64
+	err := s.db.QueryRowContext(ctx,
+		`INSERT INTO counters (key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = value + excluded.value, updated_at = excluded.updated_at
+		 RETURNING value`,
+		key, delta, time.Now().Unix()).Scan(&value)
 	if err != nil {
 		return 0, err
 	}
-
-	// Update existing counter
-	newValue := current + delta
-	_, err = s.db.ExecContext(ctx,
-		"UPDATE counters SET value = ?, updated_at = ? WHERE key = ?",
-		newValue, time.Now().Unix(), key)
-	if err != nil {
-		return 0, err
-	}
-	return newValue, nil
+	return value, nil
 }
 
 // Get implements CounterStore.Get

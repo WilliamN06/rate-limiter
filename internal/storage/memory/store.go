@@ -229,7 +229,9 @@ func (s *InMemoryStore) PruneTimestamps(ctx context.Context, key string, before 
 // GetTokenState implements TokenStore.GetTokenState
 func (s *InMemoryStore) GetTokenState(ctx context.Context, key string) (*storage.TokenState, error) {
 	if val, ok := s.tokens.Load(key); ok {
-		return val.(*storage.TokenState), nil
+		// Return a copy so callers can't mutate shared state without a write
+		state := *val.(*storage.TokenState)
+		return &state, nil
 	}
 	return nil, nil
 }
@@ -250,21 +252,16 @@ func (s *InMemoryStore) UpdateTokenState(ctx context.Context, key string, state 
 		}
 	}
 	
-	// Use atomic operation to update state
-	atomicState := &storage.TokenState{
+	// Store a fresh copy instead of mutating the existing value in place
+	newState := &storage.TokenState{
 		Tokens:     state.Tokens,
 		LastRefill: state.LastRefill,
 	}
-	
-	actual, loaded := s.tokens.LoadOrStore(key, atomicState)
-	if loaded {
-		existing := actual.(*storage.TokenState)
-		existing.Tokens = state.Tokens
-		existing.LastRefill = state.LastRefill
-	} else {
+
+	if _, loaded := s.tokens.Swap(key, newState); !loaded {
 		atomic.AddInt64(&s.stats.tokenKeys, 1)
 	}
-	
+
 	return nil
 }
 
@@ -316,14 +313,20 @@ func (s *InMemoryStore) Stats(ctx context.Context) (storage.StoreStats, error) {
 
 // Clear clears all data in the store (primarily for testing)
 func (s *InMemoryStore) Clear() {
-	s.counters = sync.Map{}
-	s.timestamps = sync.Map{}
-	s.tokens = sync.Map{}
-	
-	s.stats.Lock()
-	defer s.stats.Unlock()
-	s.stats.counterKeys = 0
-	s.stats.timestampKeys = 0
-	s.stats.tokenKeys = 0
-	s.stats.timestampCount = 0
+	// Delete entries in place: replacing the maps would race with cleanupLoop
+	clearMap := func(m *sync.Map) {
+		m.Range(func(key, _ interface{}) bool {
+			m.Delete(key)
+			return true
+		})
+	}
+	clearMap(&s.counters)
+	clearMap(&s.timestamps)
+	clearMap(&s.tokens)
+
+	// Other goroutines update these atomically, so reset them the same way
+	atomic.StoreInt64(&s.stats.counterKeys, 0)
+	atomic.StoreInt64(&s.stats.timestampKeys, 0)
+	atomic.StoreInt64(&s.stats.tokenKeys, 0)
+	atomic.StoreInt64(&s.stats.timestampCount, 0)
 }

@@ -11,6 +11,7 @@ import (
 // TokenBucketLimiter implements the token bucket rate limiting algorithm
 type TokenBucketLimiter struct {
 	store storage.Store
+	locks keyLock
 }
 
 // NewTokenBucketLimiter creates a new token bucket limiter
@@ -24,6 +25,10 @@ func NewTokenBucketLimiter(store storage.Store) *TokenBucketLimiter {
 func (t *TokenBucketLimiter) Check(ctx context.Context, key string, limit int, window time.Duration) (limiter.CheckResult, error) {
 	now := time.Now()
 	storageKey := "tb:" + key
+
+	// Hold the key lock so the read and the write below happen as one step
+	unlock := t.locks.lock(storageKey)
+	defer unlock()
 
 	// Calculate refill rate (tokens per second)
 	refillRate := float64(limit) / window.Seconds()

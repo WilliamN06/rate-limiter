@@ -11,6 +11,7 @@ import (
 // SlidingWindowLimiter implements the sliding window rate limiting algorithm
 type SlidingWindowLimiter struct {
 	store storage.Store
+	locks keyLock
 }
 
 // NewSlidingWindowLimiter creates a new sliding window limiter
@@ -25,6 +26,10 @@ func (s *SlidingWindowLimiter) Check(ctx context.Context, key string, limit int,
 	now := time.Now()
 	windowStart := now.Add(-window)
 	storageKey := "sw:" + key
+
+	// Hold the key lock so the read and the write below happen as one step
+	unlock := s.locks.lock(storageKey)
+	defer unlock()
 
 	// Prune old timestamps
 	err := s.store.PruneTimestamps(ctx, storageKey, windowStart)
