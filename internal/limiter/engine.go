@@ -55,6 +55,11 @@ func (e *Engine) Check(ctx context.Context, key string, limit int, window time.D
 
 // CheckWithAlgorithm uses a specific algorithm
 func (e *Engine) CheckWithAlgorithm(ctx context.Context, key string, limit int, window time.Duration, algo Algorithm) (CheckResult, error) {
+	return e.CheckN(ctx, key, limit, window, algo, 1)
+}
+
+// CheckN uses a specific algorithm and counts the request as `cost` units
+func (e *Engine) CheckN(ctx context.Context, key string, limit int, window time.Duration, algo Algorithm, cost int) (CheckResult, error) {
 	if key == "" {
 		return CheckResult{}, NewAlgorithmError(string(algo), "key cannot be empty", nil)
 	}
@@ -67,12 +72,16 @@ func (e *Engine) CheckWithAlgorithm(ctx context.Context, key string, limit int, 
 		return CheckResult{}, NewAlgorithmError(string(algo), "window must be greater than 0", ErrInvalidWindow)
 	}
 
+	if cost <= 0 {
+		return CheckResult{}, NewAlgorithmError(string(algo), "cost must be greater than 0", nil)
+	}
+
 	limiter, ok := e.algorithms[algo]
 	if !ok {
 		return CheckResult{}, NewAlgorithmError(string(algo), "algorithm not supported", nil)
 	}
 
-	return limiter.Check(ctx, key, limit, window)
+	return limiter.Check(ctx, key, limit, window, cost)
 }
 
 // GetSupportedAlgorithms returns all supported algorithms

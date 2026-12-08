@@ -25,8 +25,8 @@ type CheckResult struct {
 
 // Limiter defines the interface for rate limiting
 type Limiter interface {
-	// Check determines if a request is allowed
-	Check(ctx context.Context, key string, limit int, window time.Duration) (CheckResult, error)
+	// Check determines if a request costing `cost` units is allowed
+	Check(ctx context.Context, key string, limit int, window time.Duration, cost int) (CheckResult, error)
 }
 
 // NewCheckResult returns a successful CheckResult

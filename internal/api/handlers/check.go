@@ -100,7 +100,7 @@ func (h *CheckHandler) Check(w http.ResponseWriter, r *http.Request) {
 
 	// Execute rate limit check
 	key := req.ClientID + ":" + req.Endpoint
-	result, err := h.engine.CheckWithAlgorithm(r.Context(), key, limit, window, algo)
+	result, err := h.engine.CheckN(r.Context(), key, limit, window, algo, req.Quantity)
 	if err != nil {
 		h.writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to check rate limit", err.Error())
 		return

@@ -271,6 +271,44 @@ func TestEngine_Concurrency(t *testing.T) {
 	}
 }
 
+func TestEngine_Quantity(t *testing.T) {
+	ctx := context.Background()
+
+	for _, algo := range []limiter.Algorithm{limiter.FixedWindow, limiter.SlidingWindow, limiter.TokenBucket} {
+		algo := algo
+		t.Run(string(algo), func(t *testing.T) {
+			engine := newTestEngine(t)
+			key := "test:quantity:" + string(algo)
+
+			result, err := engine.CheckN(ctx, key, 10, time.Hour, algo, 4)
+			require.NoError(t, err)
+			assert.True(t, result.Allowed)
+			assert.Equal(t, 6, result.Remaining)
+
+			result, err = engine.CheckN(ctx, key, 10, time.Hour, algo, 4)
+			require.NoError(t, err)
+			assert.True(t, result.Allowed)
+			assert.Equal(t, 2, result.Remaining)
+
+			// Not enough left for 4 more, and the rejection must not use any up
+			result, err = engine.CheckN(ctx, key, 10, time.Hour, algo, 4)
+			require.NoError(t, err)
+			assert.False(t, result.Allowed)
+
+			result, err = engine.CheckN(ctx, key, 10, time.Hour, algo, 2)
+			require.NoError(t, err)
+			assert.True(t, result.Allowed)
+			assert.Equal(t, 0, result.Remaining)
+		})
+	}
+
+	t.Run("zero cost returns error", func(t *testing.T) {
+		engine := newTestEngine(t)
+		_, err := engine.CheckN(ctx, "test:quantity:zero", 10, time.Minute, limiter.FixedWindow, 0)
+		assert.Error(t, err)
+	})
+}
+
 func TestEngine_EdgeCases(t *testing.T) {
 	ctx := context.Background()
 

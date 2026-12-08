@@ -22,7 +22,7 @@ func NewFixedWindowLimiter(store storage.Store) *FixedWindowLimiter {
 }
 
 // Check implements the Limiter interface for fixed window
-func (f *FixedWindowLimiter) Check(ctx context.Context, key string, limit int, window time.Duration) (limiter.CheckResult, error) {
+func (f *FixedWindowLimiter) Check(ctx context.Context, key string, limit int, window time.Duration, cost int) (limiter.CheckResult, error) {
 	now := time.Now()
 	windowSeconds := int64(window.Seconds())
 	if windowSeconds == 0 {
@@ -37,13 +37,18 @@ func (f *FixedWindowLimiter) Check(ctx context.Context, key string, limit int, w
 	resetAt := time.Unix(windowStart+windowSeconds, 0)
 
 	// Increment counter for this window; it is dropped once the window ends
-	count, err := f.store.IncrementWithExpiry(ctx, windowKey, 1, resetAt)
+	count, err := f.store.IncrementWithExpiry(ctx, windowKey, int64(cost), resetAt)
 	if err != nil {
 		return limiter.CheckResult{}, limiter.NewAlgorithmError("fixed_window", "failed to increment counter", err)
 	}
 
 	// Check if limit is exceeded
 	if count > int64(limit) {
+		// Give the units back so a rejected request doesn't use up quota
+		if _, err := f.store.IncrementWithExpiry(ctx, windowKey, -int64(cost), resetAt); err != nil {
+			return limiter.CheckResult{}, limiter.NewAlgorithmError("fixed_window", "failed to refund counter", err)
+		}
+
 		retryAfter := retryAfterSeconds(resetAt.Sub(now))
 
 		return limiter.CheckResult{

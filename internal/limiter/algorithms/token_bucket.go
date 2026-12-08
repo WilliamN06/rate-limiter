@@ -22,7 +22,7 @@ func NewTokenBucketLimiter(store storage.Store) *TokenBucketLimiter {
 }
 
 // Check implements the Limiter interface for token bucket
-func (t *TokenBucketLimiter) Check(ctx context.Context, key string, limit int, window time.Duration) (limiter.CheckResult, error) {
+func (t *TokenBucketLimiter) Check(ctx context.Context, key string, limit int, window time.Duration, cost int) (limiter.CheckResult, error) {
 	now := time.Now()
 	storageKey := "tb:" + key
 
@@ -63,9 +63,9 @@ func (t *TokenBucketLimiter) Check(ctx context.Context, key string, limit int, w
 	}
 
 	// Check if we have tokens available
-	if state.Tokens <= 0 {
-		// Calculate time until next token
-		timeToNextToken := time.Duration(float64(time.Second) / refillRate)
+	if state.Tokens < cost {
+		// Calculate time until enough tokens have refilled
+		timeToNextToken := time.Duration(float64(cost-state.Tokens) * float64(time.Second) / refillRate)
 		if timeToNextToken < time.Millisecond {
 			timeToNextToken = time.Millisecond
 		}
@@ -90,8 +90,8 @@ func (t *TokenBucketLimiter) Check(ctx context.Context, key string, limit int, w
 		}, nil
 	}
 
-	// Consume one token
-	state.Tokens--
+	// Consume tokens for this request
+	state.Tokens -= cost
 
 	// Save state
 	err = t.store.UpdateTokenState(ctx, storageKey, state)

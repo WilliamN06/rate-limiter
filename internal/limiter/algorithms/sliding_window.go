@@ -22,7 +22,7 @@ func NewSlidingWindowLimiter(store storage.Store) *SlidingWindowLimiter {
 }
 
 // Check implements the Limiter interface for sliding window
-func (s *SlidingWindowLimiter) Check(ctx context.Context, key string, limit int, window time.Duration) (limiter.CheckResult, error) {
+func (s *SlidingWindowLimiter) Check(ctx context.Context, key string, limit int, window time.Duration, cost int) (limiter.CheckResult, error) {
 	now := time.Now()
 	windowStart := now.Add(-window)
 	storageKey := "sw:" + key
@@ -46,7 +46,7 @@ func (s *SlidingWindowLimiter) Check(ctx context.Context, key string, limit int,
 	currentCount := len(timestamps)
 
 	// Check if limit is exceeded
-	if currentCount >= limit {
+	if currentCount+cost > limit {
 		var retryAfter int
 		if len(timestamps) > 0 {
 			oldest := timestamps[0]
@@ -71,13 +71,15 @@ func (s *SlidingWindowLimiter) Check(ctx context.Context, key string, limit int,
 		}, nil
 	}
 
-	// Add the current timestamp
-	err = s.store.AddTimestamp(ctx, storageKey, now)
-	if err != nil {
-		return limiter.CheckResult{}, limiter.NewAlgorithmError("sliding_window", "failed to add timestamp", err)
+	// Record one timestamp per unit of cost
+	for i := 0; i < cost; i++ {
+		err = s.store.AddTimestamp(ctx, storageKey, now)
+		if err != nil {
+			return limiter.CheckResult{}, limiter.NewAlgorithmError("sliding_window", "failed to add timestamp", err)
+		}
 	}
 
-	remaining := limit - currentCount - 1
+	remaining := limit - currentCount - cost
 	resetAt := now.Add(window)
 
 	return limiter.CheckResult{
