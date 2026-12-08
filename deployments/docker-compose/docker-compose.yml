@@ -1,16 +1,14 @@
-version: '3.8'
-
 services:
   rate-limiter:
     build:
       context: ../..
-      dockerfile: deployments/docker/Dockerfile
+      dockerfile: deployments/docker-compose/Dockerfile
     image: rate-limiter:latest
     container_name: rate-limiter
     ports:
       - "8080:8080"
     volumes:
-      - ./config.yaml:/app/configs/config.yaml:ro
+      - ../../configs/config.yaml:/app/configs/config.yaml:ro
       - ./data:/app/data
     environment:
       - RATE_LIMITER_CONFIG=/app/configs/config.yaml

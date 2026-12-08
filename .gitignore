@@ -1,0 +1,12 @@
+# Binaries
+*.exe
+/rate-limiter
+
+# Local data
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Test output
+coverage.out
