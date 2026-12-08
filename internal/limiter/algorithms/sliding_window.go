@@ -46,10 +46,7 @@ func (s *SlidingWindowLimiter) Check(ctx context.Context, key string, limit int,
 		if len(timestamps) > 0 {
 			oldest := timestamps[0]
 			resetAt := oldest.Add(window)
-			retryAfter = int(resetAt.Sub(now).Seconds())
-			if retryAfter < 0 {
-				retryAfter = 0
-			}
+			retryAfter = retryAfterSeconds(resetAt.Sub(now))
 
 			return limiter.CheckResult{
 				Allowed:    false,

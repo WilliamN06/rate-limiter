@@ -60,12 +60,12 @@ func (t *TokenBucketLimiter) Check(ctx context.Context, key string, limit int, w
 	// Check if we have tokens available
 	if state.Tokens <= 0 {
 		// Calculate time until next token
-		timeToNextToken := time.Duration(1.0/refillRate) * time.Second
+		timeToNextToken := time.Duration(float64(time.Second) / refillRate)
 		if timeToNextToken < time.Millisecond {
 			timeToNextToken = time.Millisecond
 		}
 		resetAt := now.Add(timeToNextToken)
-		retryAfter := int(timeToNextToken.Seconds())
+		retryAfter := retryAfterSeconds(timeToNextToken)
 		if retryAfter < 1 {
 			retryAfter = 1
 		}

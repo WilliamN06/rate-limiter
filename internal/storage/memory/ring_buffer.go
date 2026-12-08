@@ -50,7 +50,7 @@ func (rb *RingBuffer) GetValid(after time.Time) []time.Time {
 	var valid []time.Time
 	for i := 0; i < rb.size; i++ {
 		// Read in chronological order (oldest first)
-		idx := (rb.head - i - 1 + rb.capacity) % rb.capacity
+		idx := (rb.head - rb.size + i + rb.capacity) % rb.capacity
 		ts := rb.timestamps[idx]
 		if ts.After(after) {
 			valid = append(valid, ts)
@@ -70,9 +70,10 @@ func (rb *RingBuffer) Prune(before time.Time) int {
 	}
 
 	// Find how many timestamps to keep
+	// Walk oldest to newest so the kept timestamps stay in order
 	var keep []time.Time
 	for i := 0; i < rb.size; i++ {
-		idx := (rb.head - i - 1 + rb.capacity) % rb.capacity
+		idx := (rb.head - rb.size + i + rb.capacity) % rb.capacity
 		ts := rb.timestamps[idx]
 		if ts.After(before) {
 			keep = append(keep, ts)

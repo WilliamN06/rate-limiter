@@ -44,10 +44,7 @@ func (f *FixedWindowLimiter) Check(ctx context.Context, key string, limit int, w
 
 	// Check if limit is exceeded
 	if count > int64(limit) {
-		retryAfter := int(resetAt.Sub(now).Seconds())
-		if retryAfter < 0 {
-			retryAfter = 0
-		}
+		retryAfter := retryAfterSeconds(resetAt.Sub(now))
 
 		return limiter.CheckResult{
 			Allowed:    false,

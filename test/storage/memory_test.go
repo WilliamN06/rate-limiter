@@ -123,6 +123,25 @@ func TestInMemoryStore_RingBuffer(t *testing.T) {
 		assert.Len(t, timestamps, 2)
 	})
 
+	t.Run("timestamps are returned oldest first", func(t *testing.T) {
+		store.Clear()
+
+		now := time.Now()
+		for i := 0; i < 5; i++ {
+			require.NoError(t, store.AddTimestamp(ctx, key, now.Add(time.Duration(i)*time.Second)))
+		}
+
+		// Pruning rewrites the buffer, so check the order survives it too
+		require.NoError(t, store.PruneTimestamps(ctx, key, now.Add(500*time.Millisecond)))
+
+		timestamps, err := store.GetTimestamps(ctx, key, now.Add(-time.Second))
+		require.NoError(t, err)
+		require.Len(t, timestamps, 4)
+		for i := 1; i < len(timestamps); i++ {
+			assert.True(t, timestamps[i].After(timestamps[i-1]), "timestamps should be oldest first")
+		}
+	})
+
 	t.Run("get timestamps after a certain time", func(t *testing.T) {
 		store.Clear()
 		
