@@ -40,14 +40,16 @@ func NewMetrics() *Metrics {
 				Name: "rate_limiter_checks_total",
 				Help: "Total number of rate limit checks",
 			},
-			[]string{"client_id", "endpoint", "algorithm", "allowed"},
+			// client_id and endpoint are left out on purpose: they come from
+			// callers and would create one time series per client
+			[]string{"algorithm", "allowed"},
 		),
 		RateLimitHitsTotal: promauto.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "rate_limiter_hits_total",
 				Help: "Total number of rate limit hits (429 responses)",
 			},
-			[]string{"client_id", "endpoint"},
+			[]string{"algorithm"},
 		),
 		ActiveClients: promauto.NewGauge(
 			prometheus.GaugeOpts{

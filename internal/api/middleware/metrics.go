@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/WilliamN06/rate-limiter/internal/telemetry"
 )
 
@@ -19,9 +21,21 @@ func Metrics(metrics *telemetry.Metrics) func(http.Handler) http.Handler {
 			
 			duration := time.Since(start).Seconds()
 			status := strconv.Itoa(ww.Status())
-			
-			metrics.RequestsTotal.WithLabelValues(r.Method, r.URL.Path, status).Inc()
-			metrics.RequestDuration.WithLabelValues(r.Method, r.URL.Path).Observe(duration)
+			path := routePattern(r)
+
+			metrics.RequestsTotal.WithLabelValues(r.Method, path, status).Inc()
+			metrics.RequestDuration.WithLabelValues(r.Method, path).Observe(duration)
 		})
 	}
+}
+
+// routePattern returns the matched route (e.g. /v1/check) rather than the raw
+// URL, so unknown paths do not each create a new metric series
+func routePattern(r *http.Request) string {
+	if rctx := chi.RouteContext(r.Context()); rctx != nil {
+		if pattern := rctx.RoutePattern(); pattern != "" {
+			return pattern
+		}
+	}
+	return "unmatched"
 }

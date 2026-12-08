@@ -58,7 +58,7 @@ func (rt *Router) Setup() http.Handler {
 	// API v1 routes
 	router.Route("/v1", func(r chi.Router) {
 		// Check endpoint with rate limiting
-		checkHandler := handlers.NewCheckHandler(rt.engine, rt.config)
+		checkHandler := handlers.NewCheckHandler(rt.engine, rt.config, rt.metrics)
 		r.Post("/check", checkHandler.Check)
 
 		// Config endpoints

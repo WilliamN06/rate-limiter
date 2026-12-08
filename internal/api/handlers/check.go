@@ -7,12 +7,14 @@ import (
 
 	"github.com/WilliamN06/rate-limiter/internal/config"
 	"github.com/WilliamN06/rate-limiter/internal/limiter"
+	"github.com/WilliamN06/rate-limiter/internal/telemetry"
 )
 
 // CheckHandler handles the /v1/check endpoint
 type CheckHandler struct {
-	engine *limiter.Engine
-	config *config.Config
+	engine  *limiter.Engine
+	config  *config.Config
+	metrics *telemetry.Metrics
 }
 
 // CheckRequest represents the request body
@@ -40,10 +42,11 @@ type ErrorResponse struct {
 }
 
 // NewCheckHandler creates a new check handler
-func NewCheckHandler(engine *limiter.Engine, cfg *config.Config) *CheckHandler {
+func NewCheckHandler(engine *limiter.Engine, cfg *config.Config, metrics *telemetry.Metrics) *CheckHandler {
 	return &CheckHandler{
-		engine: engine,
-		config: cfg,
+		engine:  engine,
+		config:  cfg,
+		metrics: metrics,
 	}
 }
 
@@ -106,7 +109,15 @@ func (h *CheckHandler) Check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set rate limit headers
+	if h.metrics != nil {
+		h.metrics.RateLimitChecksTotal.WithLabelValues(string(algo), strconv.FormatBool(result.Allowed)).Inc()
+		if !result.Allowed {
+			h.metrics.RateLimitHitsTotal.WithLabelValues(string(algo)).Inc()
+		}
+	}
+
+	// Set headers before WriteHeader, anything set afterwards is dropped
+	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(result.Limit))
 	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(result.ResetAt.Unix(), 10))
@@ -127,7 +138,6 @@ func (h *CheckHandler) Check(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
 }
 
