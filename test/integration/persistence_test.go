@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +76,39 @@ func TestSQLitePersistence(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 10, retrieved.Tokens)
 		assert.Equal(t, now.Unix(), retrieved.LastRefill.Unix())
+	})
+
+	t.Run("concurrent increments are not lost", func(t *testing.T) {
+		key := "test:counter:concurrent"
+
+		var wg sync.WaitGroup
+		for i := 0; i < 50; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := store.Increment(ctx, key, 1)
+				assert.NoError(t, err)
+			}()
+		}
+		wg.Wait()
+
+		val, err := store.Get(ctx, key)
+		require.NoError(t, err)
+		assert.Equal(t, int64(50), val)
+	})
+
+	t.Run("expired counters are deleted", func(t *testing.T) {
+		key := "test:counter:expiring"
+
+		_, err := store.IncrementWithExpiry(ctx, key, 1, time.Now().Add(-time.Second))
+		require.NoError(t, err)
+
+		// The flush loop runs every 100ms and clears expired rows
+		time.Sleep(300 * time.Millisecond)
+
+		val, err := store.Get(ctx, key)
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), val)
 	})
 
 	t.Run("persistence across restarts", func(t *testing.T) {

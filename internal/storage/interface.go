@@ -33,6 +33,10 @@ type StoreStats struct {
 type CounterStore interface {
 	// Increment atomically increments the counter for a key and returns the new value
 	Increment(ctx context.Context, key string, delta int64) (int64, error)
+
+	// IncrementWithExpiry works like Increment but marks the counter to be
+	// removed once expiresAt has passed
+	IncrementWithExpiry(ctx context.Context, key string, delta int64, expiresAt time.Time) (int64, error)
 	
 	// Get returns the current counter value for a key
 	Get(ctx context.Context, key string) (int64, error)

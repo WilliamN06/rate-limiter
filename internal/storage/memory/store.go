@@ -24,7 +24,7 @@ const (
 // InMemoryStore implements storage.Store using in-memory data structures
 type InMemoryStore struct {
 	// Counters for fixed window algorithm
-	counters   sync.Map // key -> *atomic.Int64
+	counters   sync.Map // key -> *counterEntry
 	
 	// Timestamp buffers for sliding window algorithm
 	timestamps sync.Map // key -> *RingBuffer
@@ -45,6 +45,23 @@ type InMemoryStore struct {
 		tokenKeys       int64
 		timestampCount  int64 // Total timestamp entries across all keys
 	}
+}
+
+// counterEntry is a counter with an optional expiry time
+type counterEntry struct {
+	value     atomic.Int64
+	expiresAt atomic.Int64 // unix nanoseconds, 0 means it never expires
+}
+
+// reserveKey claims a slot for a new key, failing if the store is full.
+// Using a running count keeps the check O(1) instead of scanning every key.
+func (s *InMemoryStore) reserveKey(count *int64) bool {
+	n := atomic.AddInt64(count, 1)
+	if s.maxKeys > 0 && n > int64(s.maxKeys) {
+		atomic.AddInt64(count, -1)
+		return false
+	}
+	return true
 }
 
 // Config configures the in-memory store
@@ -101,11 +118,22 @@ func (s *InMemoryStore) cleanupLoop() {
 	}
 }
 
-// cleanup removes old timestamps to prevent unbounded growth
+// cleanup removes expired counters and old timestamps to prevent unbounded growth
 func (s *InMemoryStore) cleanup() {
 	now := time.Now()
 	oneHourAgo := now.Add(-1 * time.Hour)
-	
+
+	s.counters.Range(func(key, value interface{}) bool {
+		entry := value.(*counterEntry)
+		exp := entry.expiresAt.Load()
+		if exp != 0 && exp < now.UnixNano() {
+			if s.counters.CompareAndDelete(key, value) {
+				atomic.AddInt64(&s.stats.counterKeys, -1)
+			}
+		}
+		return true
+	})
+
 	s.timestamps.Range(func(key, value interface{}) bool {
 		if rb, ok := value.(*RingBuffer); ok {
 			// Prune timestamps older than 1 hour
@@ -120,41 +148,36 @@ func (s *InMemoryStore) cleanup() {
 
 // Increment implements CounterStore.Increment
 func (s *InMemoryStore) Increment(ctx context.Context, key string, delta int64) (int64, error) {
-	if s.maxKeys > 0 {
-		// Check if adding a new key would exceed max
-		_, ok := s.counters.Load(key)
-		if !ok {
-			// Count current keys
-			var count int64
-			s.counters.Range(func(_, _ interface{}) bool {
-				count++
-				return true
-			})
-			if count >= int64(s.maxKeys) {
-				return 0, fmt.Errorf("maximum number of keys (%d) exceeded", s.maxKeys)
-			}
+	return s.IncrementWithExpiry(ctx, key, delta, time.Time{})
+}
+
+// IncrementWithExpiry implements CounterStore.IncrementWithExpiry.
+// A zero expiresAt means the counter never expires.
+func (s *InMemoryStore) IncrementWithExpiry(ctx context.Context, key string, delta int64, expiresAt time.Time) (int64, error) {
+	val, ok := s.counters.Load(key)
+	if !ok {
+		if !s.reserveKey(&s.stats.counterKeys) {
+			return 0, fmt.Errorf("maximum number of keys (%d) exceeded", s.maxKeys)
+		}
+		var loaded bool
+		val, loaded = s.counters.LoadOrStore(key, &counterEntry{})
+		if loaded {
+			// Another goroutine created it first, give the slot back
+			atomic.AddInt64(&s.stats.counterKeys, -1)
 		}
 	}
-	
-	var counter *atomic.Int64
-	if val, ok := s.counters.Load(key); ok {
-		counter = val.(*atomic.Int64)
-	} else {
-		counter = &atomic.Int64{}
-		actual, _ := s.counters.LoadOrStore(key, counter)
-		counter = actual.(*atomic.Int64)
-		atomic.AddInt64(&s.stats.counterKeys, 1)
+
+	entry := val.(*counterEntry)
+	if !expiresAt.IsZero() {
+		entry.expiresAt.Store(expiresAt.UnixNano())
 	}
-	
-	newVal := counter.Add(delta)
-	return newVal, nil
+	return entry.value.Add(delta), nil
 }
 
 // Get implements CounterStore.Get
 func (s *InMemoryStore) Get(ctx context.Context, key string) (int64, error) {
 	if val, ok := s.counters.Load(key); ok {
-		counter := val.(*atomic.Int64)
-		return counter.Load(), nil
+		return val.(*counterEntry).value.Load(), nil
 	}
 	return 0, nil
 }
@@ -164,8 +187,8 @@ func (s *InMemoryStore) GetCounters(ctx context.Context) (map[string]int64, erro
 	result := make(map[string]int64)
 	s.counters.Range(func(key, value interface{}) bool {
 		if k, ok := key.(string); ok {
-			if counter, ok := value.(*atomic.Int64); ok {
-				result[k] = counter.Load()
+			if entry, ok := value.(*counterEntry); ok {
+				result[k] = entry.value.Load()
 			}
 		}
 		return true
@@ -175,32 +198,19 @@ func (s *InMemoryStore) GetCounters(ctx context.Context) (map[string]int64, erro
 
 // AddTimestamp implements TimestampStore.AddTimestamp
 func (s *InMemoryStore) AddTimestamp(ctx context.Context, key string, ts time.Time) error {
-	// Check key limit
-	if s.maxKeys > 0 {
-		_, ok := s.timestamps.Load(key)
-		if !ok {
-			var count int64
-			s.timestamps.Range(func(_, _ interface{}) bool {
-				count++
-				return true
-			})
-			if count >= int64(s.maxKeys) {
-				return fmt.Errorf("maximum number of timestamp keys (%d) exceeded", s.maxKeys)
-			}
+	val, ok := s.timestamps.Load(key)
+	if !ok {
+		if !s.reserveKey(&s.stats.timestampKeys) {
+			return fmt.Errorf("maximum number of timestamp keys (%d) exceeded", s.maxKeys)
+		}
+		var loaded bool
+		val, loaded = s.timestamps.LoadOrStore(key, NewRingBuffer(DefaultRingBufferCapacity))
+		if loaded {
+			atomic.AddInt64(&s.stats.timestampKeys, -1)
 		}
 	}
-	
-	var buffer *RingBuffer
-	if val, ok := s.timestamps.Load(key); ok {
-		buffer = val.(*RingBuffer)
-	} else {
-		buffer = NewRingBuffer(DefaultRingBufferCapacity)
-		actual, _ := s.timestamps.LoadOrStore(key, buffer)
-		buffer = actual.(*RingBuffer)
-		atomic.AddInt64(&s.stats.timestampKeys, 1)
-	}
-	
-	buffer.Add(ts)
+
+	val.(*RingBuffer).Add(ts)
 	atomic.AddInt64(&s.stats.timestampCount, 1)
 	return nil
 }
@@ -238,30 +248,24 @@ func (s *InMemoryStore) GetTokenState(ctx context.Context, key string) (*storage
 
 // UpdateTokenState implements TokenStore.UpdateTokenState
 func (s *InMemoryStore) UpdateTokenState(ctx context.Context, key string, state *storage.TokenState) error {
-	if s.maxKeys > 0 {
-		_, ok := s.tokens.Load(key)
-		if !ok {
-			var count int64
-			s.tokens.Range(func(_, _ interface{}) bool {
-				count++
-				return true
-			})
-			if count >= int64(s.maxKeys) {
-				return fmt.Errorf("maximum number of token keys (%d) exceeded", s.maxKeys)
-			}
+	if _, ok := s.tokens.Load(key); !ok {
+		if !s.reserveKey(&s.stats.tokenKeys) {
+			return fmt.Errorf("maximum number of token keys (%d) exceeded", s.maxKeys)
+		}
+		if _, loaded := s.tokens.LoadOrStore(key, &storage.TokenState{}); loaded {
+			atomic.AddInt64(&s.stats.tokenKeys, -1)
 		}
 	}
-	
+
+
 	// Store a fresh copy instead of mutating the existing value in place
 	newState := &storage.TokenState{
 		Tokens:     state.Tokens,
 		LastRefill: state.LastRefill,
 	}
 
-	if _, loaded := s.tokens.Swap(key, newState); !loaded {
-		atomic.AddInt64(&s.stats.tokenKeys, 1)
-	}
-
+	s.tokens.Store(key, newState)
+	
 	return nil
 }
 

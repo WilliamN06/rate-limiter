@@ -33,14 +33,14 @@ func (f *FixedWindowLimiter) Check(ctx context.Context, key string, limit int, w
 	windowStart := (now.Unix() / windowSeconds) * windowSeconds
 	windowKey := fmt.Sprintf("fw:%s:%d", key, windowStart)
 
-	// Increment counter for this window
-	count, err := f.store.Increment(ctx, windowKey, 1)
+	// Calculate reset time (end of current window)
+	resetAt := time.Unix(windowStart+windowSeconds, 0)
+
+	// Increment counter for this window; it is dropped once the window ends
+	count, err := f.store.IncrementWithExpiry(ctx, windowKey, 1, resetAt)
 	if err != nil {
 		return limiter.CheckResult{}, limiter.NewAlgorithmError("fixed_window", "failed to increment counter", err)
 	}
-
-	// Calculate reset time (end of current window)
-	resetAt := time.Unix(windowStart+windowSeconds, 0)
 
 	// Check if limit is exceeded
 	if count > int64(limit) {

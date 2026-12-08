@@ -531,6 +531,29 @@ func TestInMemoryStore_Cleanup(t *testing.T) {
 		
 		assert.Less(t, len(timestamps), 50)
 	})
+
+	t.Run("expired counters are removed", func(t *testing.T) {
+		store.Clear()
+
+		_, err := store.IncrementWithExpiry(ctx, "test:expiring", 3, time.Now().Add(50*time.Millisecond))
+		require.NoError(t, err)
+		_, err = store.Increment(ctx, "test:permanent", 1)
+		require.NoError(t, err)
+
+		time.Sleep(300 * time.Millisecond)
+
+		val, err := store.Get(ctx, "test:expiring")
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), val)
+
+		val, err = store.Get(ctx, "test:permanent")
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), val)
+
+		stats, err := store.Stats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, stats.Counters)
+	})
 }
 
 // Benchmark tests

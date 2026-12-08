@@ -92,7 +92,8 @@ func (s *SQLiteStore) migrate() error {
 		`CREATE TABLE IF NOT EXISTS counters (
 			key TEXT PRIMARY KEY,
 			value INTEGER DEFAULT 0,
-			updated_at INTEGER
+			updated_at INTEGER,
+			expires_at INTEGER
 		)`,
 
 		`CREATE TABLE IF NOT EXISTS timestamps (
@@ -123,6 +124,19 @@ func (s *SQLiteStore) migrate() error {
 		}
 	}
 
+	// Databases created before counters could expire lack the expires_at column
+	var hasExpiry int
+	if err := s.db.QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info('counters') WHERE name = 'expires_at'",
+	).Scan(&hasExpiry); err != nil {
+		return err
+	}
+	if hasExpiry == 0 {
+		if _, err := s.db.Exec("ALTER TABLE counters ADD COLUMN expires_at INTEGER"); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -131,6 +145,9 @@ func (s *SQLiteStore) flushLoop() {
 	for {
 		select {
 		case <-s.flushTicker.C:
+			if err := s.deleteExpired(context.Background()); err != nil {
+				fmt.Printf("Failed to delete expired counters: %v\n", err)
+			}
 			if err := s.Flush(context.Background()); err != nil {
 				// Log error but continue
 				fmt.Printf("Failed to flush: %v\n", err)
@@ -141,20 +158,41 @@ func (s *SQLiteStore) flushLoop() {
 	}
 }
 
-// Increment implements CounterStore.Increment.
+// Increment implements CounterStore.Increment
+func (s *SQLiteStore) Increment(ctx context.Context, key string, delta int64) (int64, error) {
+	return s.IncrementWithExpiry(ctx, key, delta, time.Time{})
+}
+
+// IncrementWithExpiry implements CounterStore.IncrementWithExpiry.
 // The insert-or-update runs as a single statement so concurrent callers
 // cannot read the same value and overwrite each other.
-func (s *SQLiteStore) Increment(ctx context.Context, key string, delta int64) (int64, error) {
+func (s *SQLiteStore) IncrementWithExpiry(ctx context.Context, key string, delta int64, expiresAt time.Time) (int64, error) {
+	var expiry sql.NullInt64
+	if !expiresAt.IsZero() {
+		expiry = sql.NullInt64{Int64: expiresAt.Unix(), Valid: true}
+	}
+
 	var value int64
 	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO counters (key, value, updated_at) VALUES (?, ?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = value + excluded.value, updated_at = excluded.updated_at
+		`INSERT INTO counters (key, value, updated_at, expires_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET
+		     value = value + excluded.value,
+		     updated_at = excluded.updated_at,
+		     expires_at = COALESCE(excluded.expires_at, expires_at)
 		 RETURNING value`,
-		key, delta, time.Now().Unix()).Scan(&value)
+		key, delta, time.Now().Unix(), expiry).Scan(&value)
 	if err != nil {
 		return 0, err
 	}
 	return value, nil
+}
+
+// deleteExpired removes counters whose window has ended
+func (s *SQLiteStore) deleteExpired(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx,
+		"DELETE FROM counters WHERE expires_at IS NOT NULL AND expires_at < ?",
+		time.Now().Unix())
+	return err
 }
 
 // Get implements CounterStore.Get
