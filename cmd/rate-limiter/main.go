@@ -12,6 +12,7 @@ import (
 	"github.com/WilliamN06/rate-limiter/internal/config"
 	"github.com/WilliamN06/rate-limiter/internal/limiter"
 	"github.com/WilliamN06/rate-limiter/internal/limiter/algorithms"
+	"github.com/WilliamN06/rate-limiter/internal/storage"
 	"github.com/WilliamN06/rate-limiter/internal/storage/memory"
 	"github.com/WilliamN06/rate-limiter/internal/storage/sqlite"
 	"github.com/WilliamN06/rate-limiter/internal/telemetry"
@@ -47,9 +48,7 @@ func main() {
 	)
 
 	// Initialize storage based on configuration
-	var store interface {
-		// All store interfaces
-	}
+	var store storage.Store
 
 	if cfg.Persistence.Enabled {
 		slog.Info("using SQLite storage with persistence", "db_path", cfg.Persistence.DBPath)

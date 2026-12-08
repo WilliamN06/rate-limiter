@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/WilliamN06/rate-limiter/internal/storage"
 	"github.com/WilliamN06/rate-limiter/internal/storage/sqlite"
 )
 
@@ -62,7 +63,7 @@ func TestSQLitePersistence(t *testing.T) {
 		key := "test:tokens:1"
 		now := time.Now()
 
-		state := &sqlite.TokenState{
+		state := &storage.TokenState{
 			Tokens:     10,
 			LastRefill: now,
 		}

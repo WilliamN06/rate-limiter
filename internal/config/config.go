@@ -11,6 +11,7 @@ type Config struct {
 	Server      ServerConfig      `mapstructure:"server"`
 	RateLimiter RateLimiterConfig `mapstructure:"rate_limiter"`
 	Storage     StorageConfig     `mapstructure:"storage"`
+	Persistence PersistenceConfig `mapstructure:"persistence"`
 	Telemetry   TelemetryConfig   `mapstructure:"telemetry"`
 }
 
@@ -45,13 +46,15 @@ type StorageConfig struct {
 		MaxClients int           `mapstructure:"max_clients"`
 		DefaultTTL time.Duration `mapstructure:"default_ttl"`
 	} `mapstructure:"memory"`
-	Persistence struct {
-		Enabled          bool          `mapstructure:"enabled"`
-		DBPath           string        `mapstructure:"db_path"`
-		FlushInterval    time.Duration `mapstructure:"flush_interval"`
-		FlushThreshold   int           `mapstructure:"flush_threshold"`
-		CheckpointInterval time.Duration `mapstructure:"checkpoint_interval"`
-	} `mapstructure:"persistence"`
+}
+
+// PersistenceConfig contains SQLite persistence settings
+type PersistenceConfig struct {
+	Enabled            bool          `mapstructure:"enabled"`
+	DBPath             string        `mapstructure:"db_path"`
+	FlushInterval      time.Duration `mapstructure:"flush_interval"`
+	FlushThreshold     int           `mapstructure:"flush_threshold"`
+	CheckpointInterval time.Duration `mapstructure:"checkpoint_interval"`
 }
 
 // TelemetryConfig contains telemetry settings
