@@ -10,3 +10,7 @@ data/
 
 # Test output
 coverage.out
+
+# TypeScript client
+node_modules/
+dist/
