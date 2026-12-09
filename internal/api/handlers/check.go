@@ -12,9 +12,10 @@ import (
 
 // CheckHandler handles the /v1/check endpoint
 type CheckHandler struct {
-	engine  *limiter.Engine
-	config  *config.Config
-	metrics *telemetry.Metrics
+	engine    *limiter.Engine
+	config    *config.Config
+	metrics   *telemetry.Metrics
+	overrides map[string]config.Override
 }
 
 // CheckRequest represents the request body
@@ -43,10 +44,19 @@ type ErrorResponse struct {
 
 // NewCheckHandler creates a new check handler
 func NewCheckHandler(engine *limiter.Engine, cfg *config.Config, metrics *telemetry.Metrics) *CheckHandler {
+	// Index overrides by client ID once instead of scanning them per request
+	overrides := make(map[string]config.Override, len(cfg.RateLimiter.Overrides))
+	for _, o := range cfg.RateLimiter.Overrides {
+		if _, exists := overrides[o.ClientID]; !exists {
+			overrides[o.ClientID] = o // first entry wins, as with the old loop
+		}
+	}
+
 	return &CheckHandler{
-		engine:  engine,
-		config:  cfg,
-		metrics: metrics,
+		engine:    engine,
+		config:    cfg,
+		metrics:   metrics,
+		overrides: overrides,
 	}
 }
 
@@ -81,24 +91,26 @@ func (h *CheckHandler) Check(w http.ResponseWriter, r *http.Request) {
 	algo := limiter.Algorithm(h.config.RateLimiter.DefaultAlgorithm)
 
 	// Check for client overrides
-	for _, override := range h.config.RateLimiter.Overrides {
-		if override.ClientID == req.ClientID {
-			if override.Limit > 0 {
-				limit = override.Limit
-			}
-			if override.Algorithm != "" {
-				algo = limiter.Algorithm(override.Algorithm)
-			}
-			if override.Window > 0 {
-				window = override.Window
-			}
-			break
+	if override, ok := h.overrides[req.ClientID]; ok {
+		if override.Limit > 0 {
+			limit = override.Limit
+		}
+		if override.Algorithm != "" {
+			algo = limiter.Algorithm(override.Algorithm)
+		}
+		if override.Window > 0 {
+			window = override.Window
 		}
 	}
 
 	// Allow algorithm override from request
 	if req.Algorithm != "" {
 		algo = limiter.Algorithm(req.Algorithm)
+		if !h.engine.Supports(algo) {
+			h.writeError(w, http.StatusBadRequest, "INVALID_ALGORITHM",
+				"Unsupported algorithm", req.Algorithm)
+			return
+		}
 	}
 
 	// Execute rate limit check

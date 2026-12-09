@@ -72,6 +72,9 @@ type Store interface {
 	TimestampStore
 	TokenStore
 	
+	// Ping reports whether the store can serve requests
+	Ping(ctx context.Context) error
+
 	// Close cleans up any resources
 	Close(ctx context.Context) error
 	

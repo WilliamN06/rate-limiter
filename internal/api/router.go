@@ -35,10 +35,11 @@ func (rt *Router) Setup() http.Handler {
 	router := chi.NewRouter()
 
 	// Global middleware
+	// RequestID runs before Logging so the logged request ID is set
 	router.Use(middleware.Recovery())
+	router.Use(middleware.RequestID())
 	router.Use(middleware.Logging())
 	router.Use(middleware.CORS())
-	router.Use(middleware.RequestID())
 
 	// Metrics middleware (must come after logging)
 	if rt.config.Telemetry.MetricsEnabled {
@@ -46,7 +47,7 @@ func (rt *Router) Setup() http.Handler {
 	}
 
 	// Health check endpoints (no rate limiting)
-	healthHandler := handlers.NewHealthHandler()
+	healthHandler := handlers.NewHealthHandler(rt.engine)
 	router.Get("/health", healthHandler.Health)
 	router.Get("/ready", healthHandler.Ready)
 

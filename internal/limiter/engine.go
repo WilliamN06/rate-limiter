@@ -84,6 +84,17 @@ func (e *Engine) CheckN(ctx context.Context, key string, limit int, window time.
 	return limiter.Check(ctx, key, limit, window, cost)
 }
 
+// Ping checks that the underlying store is reachable
+func (e *Engine) Ping(ctx context.Context) error {
+	return e.store.Ping(ctx)
+}
+
+// Supports reports whether the engine has the given algorithm
+func (e *Engine) Supports(algo Algorithm) bool {
+	_, ok := e.algorithms[algo]
+	return ok
+}
+
 // GetSupportedAlgorithms returns all supported algorithms
 func (e *Engine) GetSupportedAlgorithms() []Algorithm {
 	algorithms := make([]Algorithm, 0, len(e.algorithms))

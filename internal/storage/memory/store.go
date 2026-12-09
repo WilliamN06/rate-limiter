@@ -269,6 +269,11 @@ func (s *InMemoryStore) UpdateTokenState(ctx context.Context, key string, state 
 	return nil
 }
 
+// Ping implements Store.Ping (an in-memory store is always reachable)
+func (s *InMemoryStore) Ping(ctx context.Context) error {
+	return nil
+}
+
 // Close implements Store.Close
 func (s *InMemoryStore) Close(ctx context.Context) error {
 	if s.cleanupTicker != nil {
