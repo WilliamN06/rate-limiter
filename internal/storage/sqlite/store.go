@@ -96,13 +96,19 @@ func (s *SQLiteStore) migrate() error {
 			expires_at INTEGER
 		)`,
 
-		`CREATE TABLE IF NOT EXISTS timestamps (
-			key TEXT,
-			timestamp INTEGER,
-			PRIMARY KEY (key, timestamp)
+		// The old table stored whole seconds under PRIMARY KEY (key, timestamp),
+		// so two requests for a key in the same second collided. Its rows are
+		// short-lived sliding-window state, so it is dropped rather than migrated.
+		`DROP TABLE IF EXISTS timestamps`,
+
+		// No primary key: one request can record several identical timestamps
+		// (quantity > 1), and each row is simply counted
+		`CREATE TABLE IF NOT EXISTS request_timestamps (
+			key TEXT NOT NULL,
+			ts_ns INTEGER NOT NULL
 		)`,
 
-		`CREATE INDEX IF NOT EXISTS idx_timestamps_key ON timestamps(key)`,
+		`CREATE INDEX IF NOT EXISTS idx_request_timestamps_key_ts ON request_timestamps(key, ts_ns)`,
 
 		`CREATE TABLE IF NOT EXISTS token_states (
 			key TEXT PRIMARY KEY,
@@ -230,16 +236,16 @@ func (s *SQLiteStore) GetCounters(ctx context.Context) (map[string]int64, error)
 // AddTimestamp implements TimestampStore.AddTimestamp
 func (s *SQLiteStore) AddTimestamp(ctx context.Context, key string, ts time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		"INSERT INTO timestamps (key, timestamp) VALUES (?, ?)",
-		key, ts.Unix())
+		"INSERT INTO request_timestamps (key, ts_ns) VALUES (?, ?)",
+		key, ts.UnixNano())
 	return err
 }
 
 // GetTimestamps implements TimestampStore.GetTimestamps
 func (s *SQLiteStore) GetTimestamps(ctx context.Context, key string, after time.Time) ([]time.Time, error) {
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT timestamp FROM timestamps WHERE key = ? AND timestamp > ? ORDER BY timestamp",
-		key, after.Unix())
+		"SELECT ts_ns FROM request_timestamps WHERE key = ? AND ts_ns > ? ORDER BY ts_ns",
+		key, after.UnixNano())
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +257,7 @@ func (s *SQLiteStore) GetTimestamps(ctx context.Context, key string, after time.
 		if err := rows.Scan(&ts); err != nil {
 			return nil, err
 		}
-		timestamps = append(timestamps, time.Unix(ts, 0))
+		timestamps = append(timestamps, time.Unix(0, ts))
 	}
 	return timestamps, nil
 }
@@ -259,8 +265,8 @@ func (s *SQLiteStore) GetTimestamps(ctx context.Context, key string, after time.
 // PruneTimestamps implements TimestampStore.PruneTimestamps
 func (s *SQLiteStore) PruneTimestamps(ctx context.Context, key string, before time.Time) error {
 	_, err := s.db.ExecContext(ctx,
-		"DELETE FROM timestamps WHERE key = ? AND timestamp < ?",
-		key, before.Unix())
+		"DELETE FROM request_timestamps WHERE key = ? AND ts_ns < ?",
+		key, before.UnixNano())
 	return err
 }
 
@@ -291,6 +297,11 @@ func (s *SQLiteStore) UpdateTokenState(ctx context.Context, key string, state *s
 		key, state.Tokens, state.LastRefill.Unix(),
 		state.Tokens, state.LastRefill.Unix())
 	return err
+}
+
+// Ping implements Store.Ping by checking the database connection
+func (s *SQLiteStore) Ping(ctx context.Context) error {
+	return s.db.PingContext(ctx)
 }
 
 // Close implements Store.Close
@@ -331,13 +342,13 @@ func (s *SQLiteStore) Stats(ctx context.Context) (storage.StoreStats, error) {
 	}
 
 	// Count timestamp keys
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT key) FROM timestamps").Scan(&stats.TimestampKeys)
+	err = s.db.QueryRowContext(ctx, "SELECT COUNT(DISTINCT key) FROM request_timestamps").Scan(&stats.TimestampKeys)
 	if err != nil {
 		return stats, err
 	}
 
 	// Count timestamp entries
-	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM timestamps").Scan(&stats.TimestampEntries)
+	err = s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM request_timestamps").Scan(&stats.TimestampEntries)
 	if err != nil {
 		return stats, err
 	}

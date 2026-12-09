@@ -60,6 +60,37 @@ func TestSQLitePersistence(t *testing.T) {
 		assert.Len(t, timestamps, 2)
 	})
 
+	t.Run("identical timestamps for one key are all kept", func(t *testing.T) {
+		key := "test:timestamps:same"
+		now := time.Now()
+
+		// Several requests in the same instant, e.g. one request with quantity 3
+		for i := 0; i < 3; i++ {
+			require.NoError(t, store.AddTimestamp(ctx, key, now))
+		}
+
+		timestamps, err := store.GetTimestamps(ctx, key, now.Add(-time.Second))
+		require.NoError(t, err)
+		assert.Len(t, timestamps, 3)
+	})
+
+	t.Run("timestamps keep sub-second precision", func(t *testing.T) {
+		key := "test:timestamps:precision"
+		now := time.Now()
+
+		require.NoError(t, store.AddTimestamp(ctx, key, now))
+
+		// Asking for timestamps after a point 1ms earlier must still find it
+		timestamps, err := store.GetTimestamps(ctx, key, now.Add(-time.Millisecond))
+		require.NoError(t, err)
+		require.Len(t, timestamps, 1)
+		assert.Equal(t, now.UnixNano(), timestamps[0].UnixNano())
+	})
+
+	t.Run("ping", func(t *testing.T) {
+		assert.NoError(t, store.Ping(ctx))
+	})
+
 	t.Run("token state", func(t *testing.T) {
 		key := "test:tokens:1"
 		now := time.Now()

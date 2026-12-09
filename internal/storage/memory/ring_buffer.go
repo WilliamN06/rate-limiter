@@ -60,42 +60,24 @@ func (rb *RingBuffer) GetValid(after time.Time) []time.Time {
 	return valid
 }
 
-// Prune removes all timestamps before the given time
+// Prune removes all timestamps before the given time.
+// Timestamps are stored oldest first, so this only advances past the oldest
+// entries instead of rebuilding the buffer.
 func (rb *RingBuffer) Prune(before time.Time) int {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 
-	if rb.size == 0 {
-		return 0
-	}
-
-	// Find how many timestamps to keep
-	// Walk oldest to newest so the kept timestamps stay in order
-	var keep []time.Time
-	for i := 0; i < rb.size; i++ {
-		idx := (rb.head - rb.size + i + rb.capacity) % rb.capacity
-		ts := rb.timestamps[idx]
-		if ts.After(before) {
-			keep = append(keep, ts)
+	removed := 0
+	for rb.size > 0 {
+		tail := (rb.head - rb.size + rb.capacity) % rb.capacity
+		if rb.timestamps[tail].After(before) {
+			break
 		}
+		rb.timestamps[tail] = time.Time{}
+		rb.size--
+		removed++
 	}
 
-	removed := rb.size - len(keep)
-	
-	// Reset buffer with kept timestamps
-	rb.timestamps = make([]time.Time, rb.capacity)
-	rb.head = 0
-	rb.size = len(keep)
-	
-	// Copy kept timestamps back
-	for i, ts := range keep {
-		rb.timestamps[i] = ts
-		rb.head = i + 1
-	}
-	if rb.head == rb.capacity {
-		rb.head = 0
-	}
-	
 	return removed
 }
 

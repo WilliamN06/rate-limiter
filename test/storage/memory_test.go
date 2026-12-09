@@ -194,6 +194,22 @@ func TestInMemoryStore_RingBuffer(t *testing.T) {
 	})
 }
 
+func TestRingBuffer_PruneDoesNotAllocate(t *testing.T) {
+	rb := memory.NewRingBuffer(1000)
+	start := time.Now()
+	for i := 0; i < 1000; i++ {
+		rb.Add(start.Add(time.Duration(i) * time.Millisecond))
+	}
+
+	cutoff := start
+	allocs := testing.AllocsPerRun(100, func() {
+		rb.Prune(cutoff)
+		cutoff = cutoff.Add(time.Millisecond)
+	})
+	assert.Equal(t, float64(0), allocs)
+	assert.Equal(t, 1000-101, rb.Size())
+}
+
 func TestInMemoryStore_TokenBucket(t *testing.T) {
 	store := memory.NewInMemoryStore()
 	ctx := context.Background()
